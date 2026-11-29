@@ -8,7 +8,10 @@
 #include <string.h>
 
 // The party identifiers the sensor and client sign their proofs with.
-static const uint8_t sensorParty[] = {0x37, 0x56, 0x27, 0x67, 0x56, 0x27};
+// xDrip's libkeks stores these as hex text with the two digits of each byte
+// swapped ("375627675627" is "server", "36C69656E647" is "client"), so the
+// bytes on the wire are the plain ASCII names.
+static const uint8_t sensorParty[] = {'s', 'e', 'r', 'v', 'e', 'r'};
 static const uint8_t clientParty[] = {'c', 'l', 'i', 'e', 'n', 't'};
 
 namespace {
