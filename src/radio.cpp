@@ -172,6 +172,11 @@ void begin(Sensor* s) {
   NimBLEDevice::init(sensor->name());
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
   NimBLEDevice::setMTU(251);  // Omnipod 5 packets are 244 bytes
+  // Android apps (xDrip, AAPS) bond with a G7 after the handshake. Keep the
+  // bond, as a real sensor does, or the phone asks to pair again at every
+  // reconnect. "Just works": no passkey, no MITM protection.
+  NimBLEDevice::setSecurityAuth(true, false, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
   logf("Bluetooth address %s (the pod and the G7 are one device)", NimBLEDevice::getAddress().toString().c_str());
 
   server = NimBLEDevice::createServer();

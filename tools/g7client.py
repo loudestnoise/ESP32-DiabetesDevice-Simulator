@@ -42,7 +42,7 @@ def enc(p): return b"\x04" + p[0].to_bytes(32, "big") + p[1].to_bytes(32, "big")
 def i2b(v): return v.to_bytes(32, "big")
 def rand(): return int.from_bytes(os.urandom(32), "big") % (N - 2) + 1
 
-SENSOR_PARTY = bytes([0x37, 0x56, 0x27, 0x67, 0x56, 0x27])
+SENSOR_PARTY = b"server"
 CLIENT_PARTY = b"client"
 
 def thash(base, proof, pub, party):

@@ -10,6 +10,7 @@
 // reply, so this side is a straight-line state machine.
 
 static const int64_t handshakeTimeout = 65 * SEC;  // outlasts the client's own 60 s pairing deadline
+static const int64_t bondRequestTimeout = 3 * SEC;  // how long to wait for an optional 07
 static const size_t certMTU = 20;                  // the cert characteristic streams 20-byte chunks
 
 enum : uint8_t {
@@ -24,6 +25,7 @@ enum : uint8_t {
   opKeyRound = 0x0A,
   opCertificate = 0x0B,
   opKeyChallenge = 0x0C,
+  opKeyChallengeOut = 0x0D,
   opCalibrationBounds = 0x32,
   opCalibrate = 0x34,
   opTransmitterVer = 0x4A,
@@ -177,6 +179,10 @@ bool Handler::protocol() {
     case opAuthChallengeTx:  // a reconnect opens straight with the challenge
       if (!challenge(first, false)) return false;
       break;
+    case opBondRequest:  // a bond request that came after finalize stopped waiting for it
+      link->notify(Char::Auth, {opBondRequest, 0x00});
+      link->notify(Char::Auth, {opBondConfirmed, 0x00});
+      break;
     default:
       logf("%s: unexpected opening message %s", addr(), hexstr(first).c_str());
       return true;
@@ -293,6 +299,12 @@ bool Handler::certificatePhase() {
   for (;;) {
     Bytes msg;
     if (!waitAuth(handshakeTimeout, msg)) return false;
+    // xDrip's libkeks sends no terminator: after its two certificates it goes
+    // straight to the key challenge. Keep that message for the next step.
+    if (!msg.empty() && msg[0] == opKeyChallenge) {
+      authQ.push_front(std::move(msg));
+      return true;
+    }
     if (msg.size() < 6 || msg[0] != opCertificate) {
       logf("%s: expected a certificate request, got %s", addr(), hexstr(msg).c_str());
       return false;
@@ -355,12 +367,32 @@ bool Handler::keyChallenge() {
 
 bool Handler::finalize() {
   Bytes msg;
-  if (!waitAuth(handshakeTimeout, msg) || msg.empty() || msg[0] != opFinalize) return false;
-  link->notify(Char::Auth, {opFinalize, 0x1E});
-  if (!waitAuth(handshakeTimeout, msg) || msg.empty() || msg[0] != opBondRequest) return false;
-  link->notify(Char::Auth, {opBondRequest, 0x00});
-  // The sensor confirms the bond; the client treats this as optional.
-  link->notify(Char::Auth, {opBondConfirmed, 0x00});
+  if (!waitAuth(handshakeTimeout, msg) || msg.empty()) return false;
+  // xDrip's libkeks announces its key-challenge answer with 0d 00 02 and waits
+  // for any reply before it finalizes. The reply's content is a guess: libkeks
+  // does not read it.
+  if (msg[0] == opKeyChallengeOut) {
+    link->notify(Char::Auth, {opKeyChallengeOut, 0x00});
+    if (!waitAuth(handshakeTimeout, msg) || msg.empty()) return false;
+  }
+  if (msg[0] != opFinalize) {
+    logf("%s: expected finalize, got %s", addr(), hexstr(msg).c_str());
+    return false;
+  }
+  // G7SensorKit writes a bare 06 and expects 06 1e. libkeks writes 06 19 and
+  // starts the Android bond when the same two bytes come back.
+  link->notify(Char::Auth, {opFinalize, msg.size() > 1 ? msg[1] : (uint8_t)0x1E});
+  // G7SensorKit then asks for the bond with 07. libkeks never sends it: it goes
+  // on to the session, so do not hold the session back for long.
+  if (waitAuth(bondRequestTimeout, msg) && !msg.empty()) {
+    if (msg[0] == opBondRequest) {
+      link->notify(Char::Auth, {opBondRequest, 0x00});
+      // The sensor confirms the bond; the client treats this as optional.
+      link->notify(Char::Auth, {opBondConfirmed, 0x00});
+    } else {
+      authQ.push_front(std::move(msg));
+    }
+  }
   logf("%s: paired", addr());
   return true;
 }
