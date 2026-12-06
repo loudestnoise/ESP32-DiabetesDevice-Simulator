@@ -161,7 +161,10 @@ class PodCallbacks : public NimBLECharacteristicCallbacks {
 
 static const uint32_t rw = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY |
                            NIMBLE_PROPERTY::INDICATE;
-static const uint32_t podRw = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY;
+// AAPS asks the pod for indications. NimBLE refuses a subscription type the
+// characteristic does not have (ATT error 0x06), so both are offered.
+static const uint32_t podRw = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY |
+                              NIMBLE_PROPERTY::INDICATE;
 
 void begin(Sensor* s) {
   sensor = s;
