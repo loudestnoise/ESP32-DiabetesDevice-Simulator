@@ -49,6 +49,9 @@ static uint16_t podCmdHandle, podDataHandle, podO5DataHandle;
 static std::string podAdvData;  // guarded by mu
 static bool podIsO5 = false, podPaired = false;
 static volatile int64_t podLastTraffic = 0;
+// The phone's hello: the first packet of every pod connection.
+static const uint8_t podHello = 0x06;
+static volatile bool podHelloSeen = false;  // on this link
 
 static std::shared_ptr<Link> currentLink(uint16_t handle) {
   std::lock_guard<std::mutex> l(mu);
@@ -92,6 +95,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
       link = l;
     }
     conn = desc->conn_handle;
+    podHelloSeen = false;
     startHandler(l, sensor);
     podPush(DASH_EV_CONNECTED, nullptr, 0);
   }
@@ -105,6 +109,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
       link = nullptr;
     }
     conn = BLE_HS_CONN_HANDLE_NONE;
+    podHelloSeen = false;
     if (l) {
       l->connected = false;
       logf("%s disconnected", l->addr.c_str());
@@ -152,6 +157,18 @@ class PodCallbacks : public NimBLECharacteristicCallbacks {
     NimBLEAttValue v = ch->getValue();
     if (v.length() > DASH_PKT_MAX) return;
     podLastTraffic = monoMs();
+    // An Android app with two clients on this link (the G7 and the pod) can close
+    // the pod's client without dropping the link. The pod then never sees the
+    // disconnect and keeps its session. A second hello on one link is a new
+    // connection: tell the pod so before it reads the hello.
+    if (cmd && v.length() == 7 && v.data()[0] == podHello) {
+      if (podHelloSeen) {
+        logf("pod: a new hello on the open link: the app reconnected without dropping it");
+        podPush(DASH_EV_DISCONNECTED, nullptr, 0);
+        podPush(DASH_EV_CONNECTED, nullptr, 0);
+      }
+      podHelloSeen = true;
+    }
     podPush(cmd ? DASH_EV_CMD : DASH_EV_DATA, v.data(), v.length());
   }
 
@@ -161,7 +178,10 @@ class PodCallbacks : public NimBLECharacteristicCallbacks {
 
 static const uint32_t rw = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY |
                            NIMBLE_PROPERTY::INDICATE;
-static const uint32_t podRw = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY;
+// AAPS asks the pod for indications. NimBLE refuses a subscription type the
+// characteristic does not have (ATT error 0x06), so both are offered.
+static const uint32_t podRw = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::NOTIFY |
+                              NIMBLE_PROPERTY::INDICATE;
 
 void begin(Sensor* s) {
   sensor = s;
